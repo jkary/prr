@@ -23,6 +23,7 @@ type Report struct {
 type RepositoryData struct {
 	Commits      []git.Commit
 	PullRequests []github.PullRequest
+	Issues       []github.Issue
 }
 
 func (r *Report) AddRepository(name string, commits []git.Commit) {
@@ -45,6 +46,16 @@ func (r *Report) AddPullRequests(name string, prs []github.PullRequest) {
 	r.Repositories[name] = data
 }
 
+func (r *Report) AddGitHubIssues(name string, ghIssues []github.Issue) {
+	if r.Repositories == nil {
+		r.Repositories = make(map[string]RepositoryData)
+	}
+	
+	data := r.Repositories[name]
+	data.Issues = ghIssues
+	r.Repositories[name] = data
+}
+
 func (r *Report) AddIssues(issueList []issues.Issue) {
 	r.Issues = issueList
 }
@@ -62,16 +73,18 @@ func PrintReport(r *Report) error {
 	
 	totalCommits := 0
 	totalPRs := 0
+	totalGitHubIssues := 0
 	totalRepos := 0
 	
 	for repoName, data := range r.Repositories {
-		if len(data.Commits) == 0 && len(data.PullRequests) == 0 {
+		if len(data.Commits) == 0 && len(data.PullRequests) == 0 && len(data.Issues) == 0 {
 			continue
 		}
 		
 		totalRepos++
 		totalCommits += len(data.Commits)
 		totalPRs += len(data.PullRequests)
+		totalGitHubIssues += len(data.Issues)
 		
 		headerColor.Printf("📁 Repository: %s\n", repoName)
 		fmt.Println(strings.Repeat("─", 50))
@@ -97,6 +110,39 @@ func PrintReport(r *Report) error {
 					warningColor.Sprint(pr.Author.Login),
 					pr.CreatedAt.Format("Jan 2 15:04"))
 				fmt.Printf("      %s\n", infoColor.Sprint(pr.URL))
+			}
+			fmt.Println()
+		}
+		
+		if len(data.Issues) > 0 {
+			successColor.Printf("  🐛 GitHub Issues (%d):\n", len(data.Issues))
+			for _, issue := range data.Issues {
+				status := "📝"
+				if issue.State == "open" {
+					status = "🔓"
+				} else if issue.State == "closed" {
+					status = "🔒"
+				}
+				
+				labels := ""
+				if len(issue.Labels) > 0 {
+					var labelNames []string
+					for _, label := range issue.Labels {
+						labelNames = append(labelNames, label.Name)
+					}
+					labels = fmt.Sprintf(" [%s]", strings.Join(labelNames, ", "))
+				}
+				
+				fmt.Printf("    • %s #%d %s by %s%s\n",
+					status,
+					issue.Number,
+					issue.Title,
+					warningColor.Sprint(issue.Author.Login),
+					infoColor.Sprint(labels))
+				fmt.Printf("      Created: %s, Updated: %s\n",
+					issue.CreatedAt.Format("Jan 2 15:04"),
+					issue.UpdatedAt.Format("Jan 2 15:04"))
+				fmt.Printf("      %s\n", infoColor.Sprint(issue.URL))
 			}
 			fmt.Println()
 		}
@@ -132,7 +178,8 @@ func PrintReport(r *Report) error {
 	fmt.Printf("  Repositories with changes: %s\n", successColor.Sprint(totalRepos))
 	fmt.Printf("  Total commits: %s\n", successColor.Sprint(totalCommits))
 	fmt.Printf("  Total pull requests: %s\n", successColor.Sprint(totalPRs))
-	fmt.Printf("  Total issues: %s\n", successColor.Sprint(len(r.Issues)))
+	fmt.Printf("  Total GitHub issues: %s\n", successColor.Sprint(totalGitHubIssues))
+	fmt.Printf("  Total file-based issues: %s\n", successColor.Sprint(len(r.Issues)))
 	
 	return nil
 }

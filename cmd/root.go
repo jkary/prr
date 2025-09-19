@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -81,7 +84,7 @@ func runReport() error {
 		return fmt.Errorf("failed to load config: %w", err)
 	}
 
-	dur, err := time.ParseDuration(duration)
+	dur, err := parseDuration(duration)
 	if err != nil {
 		return fmt.Errorf("invalid duration format: %w", err)
 	}
@@ -114,6 +117,12 @@ func runReport() error {
 			continue
 		}
 
+		if git.IsGitRepository(absPath) {
+			if err := git.FetchAllRemotes(absPath); err != nil {
+				fmt.Fprintf(os.Stderr, "Warning: Failed to fetch from remotes in %s: %v\n", absPath, err)
+			}
+		}
+
 		commits, err := git.GetRecentCommits(absPath, since)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: Failed to get commits from %s: %v\n", absPath, err)
@@ -127,16 +136,96 @@ func runReport() error {
 		} else {
 			rpt.AddPullRequests(repoDir, prs)
 		}
+
+		ghIssues, err := github.GetRecentIssues(absPath, since)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: Failed to get GitHub issues from %s: %v\n", absPath, err)
+		} else {
+			rpt.AddGitHubIssues(repoDir, ghIssues)
+		}
 	}
 
 	if cfg.IssuesDirectory != "" {
-		issueFiles, err := issues.GetRecentIssues(cfg.IssuesDirectory, since)
+		absIssuesPath, err := filepath.Abs(cfg.IssuesDirectory)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: Failed to get issues from %s: %v\n", cfg.IssuesDirectory, err)
+			fmt.Fprintf(os.Stderr, "Warning: Could not resolve issues directory path %s: %v\n", cfg.IssuesDirectory, err)
 		} else {
-			rpt.AddIssues(issueFiles)
+			// Check if issues directory is also a git repository
+			if git.IsGitRepository(absIssuesPath) {
+				if err := git.FetchAllRemotes(absIssuesPath); err != nil {
+					fmt.Fprintf(os.Stderr, "Warning: Failed to fetch from remotes in issues directory %s: %v\n", absIssuesPath, err)
+				}
+
+				commits, err := git.GetRecentCommits(absIssuesPath, since)
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "Warning: Failed to get commits from issues directory %s: %v\n", absIssuesPath, err)
+				} else if len(commits) > 0 {
+					rpt.AddRepository(cfg.IssuesDirectory, commits)
+				}
+
+				prs, err := github.GetRecentPullRequests(absIssuesPath, since)
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "Warning: Failed to get pull requests from issues directory %s: %v\n", absIssuesPath, err)
+				} else if len(prs) > 0 {
+					rpt.AddPullRequests(cfg.IssuesDirectory, prs)
+				}
+
+				ghIssues, err := github.GetRecentIssues(absIssuesPath, since)
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "Warning: Failed to get GitHub issues from issues directory %s: %v\n", absIssuesPath, err)
+				} else if len(ghIssues) > 0 {
+					rpt.AddGitHubIssues(cfg.IssuesDirectory, ghIssues)
+				}
+			}
+
+			// Also check for file-based issues
+			issueFiles, err := issues.GetRecentIssues(absIssuesPath, since)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Warning: Failed to get file-based issues from %s: %v\n", absIssuesPath, err)
+			} else {
+				rpt.AddIssues(issueFiles)
+			}
 		}
 	}
 
 	return report.PrintReport(rpt)
+}
+
+// parseDuration extends Go's time.ParseDuration to support additional units:
+// - d for days (24 hours)
+// - w for weeks (7 days)
+func parseDuration(s string) (time.Duration, error) {
+	// First try the standard parser
+	if d, err := time.ParseDuration(s); err == nil {
+		return d, nil
+	}
+
+	// Pattern to match number followed by unit
+	re := regexp.MustCompile(`^(\d+(?:\.\d+)?)\s*([dw])$`)
+	matches := re.FindStringSubmatch(strings.TrimSpace(s))
+	
+	if len(matches) != 3 {
+		// If it doesn't match our extended pattern, fall back to standard parser
+		// to get the proper error message
+		return time.ParseDuration(s)
+	}
+
+	value, err := strconv.ParseFloat(matches[1], 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid number in duration: %s", matches[1])
+	}
+
+	unit := matches[2]
+	
+	var multiplier time.Duration
+	switch unit {
+	case "d":
+		multiplier = 24 * time.Hour
+	case "w":
+		multiplier = 7 * 24 * time.Hour
+	default:
+		return 0, fmt.Errorf("unknown unit %q in duration %q", unit, s)
+	}
+
+	return time.Duration(value * float64(multiplier)), nil
 }

@@ -72,6 +72,17 @@ func GetRecentCommits(repoPath string, since time.Time) ([]Commit, error) {
 	return commits, nil
 }
 
+func FetchAllRemotes(repoPath string) error {
+	cmd := exec.Command("git", "fetch", "--all")
+	cmd.Dir = repoPath
+	
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("failed to fetch from all remotes: %w", err)
+	}
+	
+	return nil
+}
+
 func IsGitRepository(path string) bool {
 	cmd := exec.Command("git", "rev-parse", "--git-dir")
 	cmd.Dir = path
