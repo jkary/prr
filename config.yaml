@@ -1,6 +1,9 @@
 # PRR Configuration File
+# Root directory for all repository references
+root_directory: "/home/jkary/src"
+
 repositories:
-  - "src/cloudkit-installer"
+  - "cloudkit-installer"
 
 # Default duration to look back for changes
 duration: "24h"

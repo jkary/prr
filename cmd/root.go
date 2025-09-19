@@ -106,9 +106,11 @@ func runReport() error {
 	}
 
 	for _, repoDir := range cfg.Repositories {
-		absPath, err := filepath.Abs(repoDir)
+		// Combine root directory with repository path
+		fullPath := filepath.Join(cfg.RootDirectory, repoDir)
+		absPath, err := filepath.Abs(fullPath)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: Could not resolve path %s: %v\n", repoDir, err)
+			fmt.Fprintf(os.Stderr, "Warning: Could not resolve path %s: %v\n", fullPath, err)
 			continue
 		}
 
@@ -146,9 +148,14 @@ func runReport() error {
 	}
 
 	if cfg.IssuesDirectory != "" {
-		absIssuesPath, err := filepath.Abs(cfg.IssuesDirectory)
+		// If issues directory is relative, combine with root directory
+		issuesPath := cfg.IssuesDirectory
+		if !filepath.IsAbs(issuesPath) {
+			issuesPath = filepath.Join(cfg.RootDirectory, issuesPath)
+		}
+		absIssuesPath, err := filepath.Abs(issuesPath)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: Could not resolve issues directory path %s: %v\n", cfg.IssuesDirectory, err)
+			fmt.Fprintf(os.Stderr, "Warning: Could not resolve issues directory path %s: %v\n", issuesPath, err)
 		} else {
 			// Check if issues directory is also a git repository
 			if git.IsGitRepository(absIssuesPath) {
