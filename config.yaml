@@ -1,0 +1,9 @@
+# PRR Configuration File
+repositories:
+  - "src/cloudkit-installer"
+
+# Default duration to look back for changes
+duration: "24h"
+
+# Directory to scan for local issues
+issues_directory: "issues"
