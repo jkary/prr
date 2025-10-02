@@ -60,7 +60,16 @@ func (r *Report) AddIssues(issueList []issues.Issue) {
 	r.Issues = issueList
 }
 
+type PrintOptions struct {
+	PROnly    bool
+	IssueOnly bool
+}
+
 func PrintReport(r *Report) error {
+	return PrintReportWithOptions(r, PrintOptions{})
+}
+
+func PrintReportWithOptions(r *Report, opts PrintOptions) error {
 	titleColor := color.New(color.FgCyan, color.Bold)
 	headerColor := color.New(color.FgYellow, color.Bold)
 	successColor := color.New(color.FgGreen)
@@ -77,21 +86,31 @@ func PrintReport(r *Report) error {
 	totalRepos := 0
 	
 	for repoName, data := range r.Repositories {
-		if len(data.Commits) == 0 && len(data.PullRequests) == 0 && len(data.Issues) == 0 {
+		// Filter data based on options
+		filteredData := data
+		if opts.PROnly {
+			filteredData.Commits = nil
+			filteredData.Issues = nil
+		} else if opts.IssueOnly {
+			filteredData.Commits = nil
+			filteredData.PullRequests = nil
+		}
+		
+		if len(filteredData.Commits) == 0 && len(filteredData.PullRequests) == 0 && len(filteredData.Issues) == 0 {
 			continue
 		}
 		
 		totalRepos++
-		totalCommits += len(data.Commits)
-		totalPRs += len(data.PullRequests)
-		totalGitHubIssues += len(data.Issues)
+		totalCommits += len(filteredData.Commits)
+		totalPRs += len(filteredData.PullRequests)
+		totalGitHubIssues += len(filteredData.Issues)
 		
 		headerColor.Printf("📁 Repository: %s\n", repoName)
 		fmt.Println(strings.Repeat("─", 50))
 		
-		if len(data.Commits) > 0 {
-			successColor.Printf("  📝 Commits (%d):\n", len(data.Commits))
-			for _, commit := range data.Commits {
+		if len(filteredData.Commits) > 0 && !opts.PROnly && !opts.IssueOnly {
+			successColor.Printf("  📝 Commits (%d):\n", len(filteredData.Commits))
+			for _, commit := range filteredData.Commits {
 				fmt.Printf("    • %s %s by %s (%s)\n",
 					infoColor.Sprint(commit.ShortHash),
 					commit.Message,
@@ -101,22 +120,104 @@ func PrintReport(r *Report) error {
 			fmt.Println()
 		}
 		
-		if len(data.PullRequests) > 0 {
-			successColor.Printf("  🔀 Pull Requests (%d):\n", len(data.PullRequests))
-			for _, pr := range data.PullRequests {
-				fmt.Printf("    • #%d %s by %s (%s)\n",
-					pr.Number,
-					pr.Title,
-					warningColor.Sprint(pr.Author.Login),
-					pr.CreatedAt.Format("Jan 2 15:04"))
+		if len(filteredData.PullRequests) > 0 {
+			successColor.Printf("  🔀 Pull Requests (%d):\n", len(filteredData.PullRequests))
+			for _, pr := range filteredData.PullRequests {
+				// Determine status indicators
+				status := ""
+				if pr.IsNewInPeriod {
+					status = color.New(color.FgGreen, color.Bold).Sprint("🆕 NEW")
+				} else if pr.IsUpdatedInPeriod {
+					status = color.New(color.FgYellow, color.Bold).Sprint("📝 UPDATED")
+				}
+				
+				statusText := ""
+				if status != "" {
+					statusText = fmt.Sprintf(" %s", status)
+				}
+				
+				// Enhanced display for new PRs
+				if pr.IsNewInPeriod {
+					fmt.Printf("    🎉 #%d %s by %s (%s)%s\n",
+						pr.Number,
+						color.New(color.FgGreen, color.Bold).Sprint(pr.Title),
+						warningColor.Sprint(pr.Author.Login),
+						pr.CreatedAt.Format("Jan 2 15:04"),
+						statusText)
+					fmt.Printf("      🔗 State: %s\n", color.New(color.FgCyan).Sprint(strings.ToUpper(pr.State)))
+				} else {
+					fmt.Printf("    • #%d %s by %s (%s)%s\n",
+						pr.Number,
+						pr.Title,
+						warningColor.Sprint(pr.Author.Login),
+						pr.CreatedAt.Format("Jan 2 15:04"),
+						statusText)
+				}
+				
+				if pr.IsUpdatedInPeriod && !pr.IsNewInPeriod {
+					fmt.Printf("      Last updated: %s\n", color.New(color.FgYellow).Sprint(pr.UpdatedAt.Format("Jan 2 15:04")))
+				}
+				
+				// Show code changes summary
+				if pr.ChangedFiles > 0 || pr.Additions > 0 || pr.Deletions > 0 {
+					fmt.Printf("      📊 Changes: %s files, %s additions, %s deletions\n",
+						successColor.Sprint(pr.ChangedFiles),
+						color.New(color.FgGreen).Sprint(fmt.Sprintf("+%d", pr.Additions)),
+						color.New(color.FgRed).Sprint(fmt.Sprintf("-%d", pr.Deletions)))
+				}
+				
+				// Show modified files
+				if len(pr.Files) > 0 {
+					fmt.Printf("      📁 Modified files:\n")
+					for _, file := range pr.Files {
+						statusIcon := "📝"
+						switch file.Status {
+						case "added":
+							statusIcon = "➕"
+						case "removed":
+							statusIcon = "➖"
+						case "renamed":
+							statusIcon = "📝"
+						case "modified":
+							statusIcon = "✏️"
+						}
+						
+						fmt.Printf("        %s %s (%s, %s)\n",
+							statusIcon,
+							infoColor.Sprint(file.Path),
+							color.New(color.FgGreen).Sprint(fmt.Sprintf("+%d", file.Additions)),
+							color.New(color.FgRed).Sprint(fmt.Sprintf("-%d", file.Deletions)))
+					}
+				}
+				
+				// Show recent comments
+				if len(pr.Comments) > 0 {
+					fmt.Printf("      💬 Recent comments (%d):\n", len(pr.Comments))
+					for _, comment := range pr.Comments {
+						// Truncate long comments
+						body := strings.TrimSpace(comment.Body)
+						if len(body) > 100 {
+							body = body[:97] + "..."
+						}
+						// Replace newlines with spaces for single-line display
+						body = strings.ReplaceAll(body, "\n", " ")
+						
+						fmt.Printf("        💬 %s (%s): %s\n",
+							warningColor.Sprint(comment.Author.Login),
+							comment.CreatedAt.Format("Jan 2 15:04"),
+							body)
+					}
+				}
+				
 				fmt.Printf("      %s\n", infoColor.Sprint(pr.URL))
+				fmt.Println(strings.Repeat("┈", 40))
 			}
 			fmt.Println()
 		}
 		
-		if len(data.Issues) > 0 {
-			successColor.Printf("  🐛 GitHub Issues (%d):\n", len(data.Issues))
-			for _, issue := range data.Issues {
+		if len(filteredData.Issues) > 0 {
+			successColor.Printf("  🐛 GitHub Issues (%d):\n", len(filteredData.Issues))
+			for _, issue := range filteredData.Issues {
 				status := "📝"
 				if issue.State == "open" {
 					status = "🔓"
@@ -133,15 +234,63 @@ func PrintReport(r *Report) error {
 					labels = fmt.Sprintf(" [%s]", strings.Join(labelNames, ", "))
 				}
 				
-				fmt.Printf("    • %s #%d %s by %s%s\n",
-					status,
-					issue.Number,
-					issue.Title,
-					warningColor.Sprint(issue.Author.Login),
-					infoColor.Sprint(labels))
-				fmt.Printf("      Created: %s, Updated: %s\n",
-					issue.CreatedAt.Format("Jan 2 15:04"),
-					issue.UpdatedAt.Format("Jan 2 15:04"))
+				// Determine change status
+				changeStatus := ""
+				if issue.IsNewInPeriod {
+					changeStatus = fmt.Sprintf(" %s", color.New(color.FgGreen, color.Bold).Sprint("🆕 NEW"))
+				} else if issue.IsUpdatedInPeriod {
+					changeStatus = fmt.Sprintf(" %s", color.New(color.FgYellow, color.Bold).Sprint("📝 UPDATED"))
+				}
+				
+				// Enhanced display for new issues
+				if issue.IsNewInPeriod {
+					fmt.Printf("    ✨ %s #%d %s by %s%s%s\n",
+						status,
+						issue.Number,
+						color.New(color.FgGreen, color.Bold).Sprint(issue.Title),
+						warningColor.Sprint(issue.Author.Login),
+						infoColor.Sprint(labels),
+						changeStatus)
+					fmt.Printf("      🔗 State: %s\n", color.New(color.FgCyan).Sprint(strings.ToUpper(issue.State)))
+				} else {
+					fmt.Printf("    • %s #%d %s by %s%s%s\n",
+						status,
+						issue.Number,
+						issue.Title,
+						warningColor.Sprint(issue.Author.Login),
+						infoColor.Sprint(labels),
+						changeStatus)
+				}
+				
+				if issue.IsUpdatedInPeriod && !issue.IsNewInPeriod {
+					fmt.Printf("      Created: %s, Updated: %s\n",
+						issue.CreatedAt.Format("Jan 2 15:04"),
+						color.New(color.FgYellow).Sprint(issue.UpdatedAt.Format("Jan 2 15:04")))
+				} else {
+					fmt.Printf("      Created: %s, Updated: %s\n",
+						issue.CreatedAt.Format("Jan 2 15:04"),
+						issue.UpdatedAt.Format("Jan 2 15:04"))
+				}
+				
+				// Show recent comments
+				if len(issue.Comments) > 0 {
+					fmt.Printf("      💬 Recent comments (%d):\n", len(issue.Comments))
+					for _, comment := range issue.Comments {
+						// Truncate long comments
+						body := strings.TrimSpace(comment.Body)
+						if len(body) > 100 {
+							body = body[:97] + "..."
+						}
+						// Replace newlines with spaces for single-line display
+						body = strings.ReplaceAll(body, "\n", " ")
+						
+						fmt.Printf("        💬 %s (%s): %s\n",
+							warningColor.Sprint(comment.Author.Login),
+							comment.CreatedAt.Format("Jan 2 15:04"),
+							body)
+					}
+				}
+				
 				fmt.Printf("      %s\n", infoColor.Sprint(issue.URL))
 			}
 			fmt.Println()
@@ -150,7 +299,8 @@ func PrintReport(r *Report) error {
 		fmt.Println()
 	}
 	
-	if len(r.Issues) > 0 {
+	// Only show file-based issues if not in PR-only mode
+	if len(r.Issues) > 0 && !opts.PROnly {
 		headerColor.Printf("📋 Issues (%d):\n", len(r.Issues))
 		fmt.Println(strings.Repeat("─", 50))
 		
@@ -168,7 +318,12 @@ func PrintReport(r *Report) error {
 		fmt.Println()
 	}
 	
-	if totalRepos == 0 && len(r.Issues) == 0 {
+	fileBasedIssuesCount := 0
+	if !opts.PROnly {
+		fileBasedIssuesCount = len(r.Issues)
+	}
+	
+	if totalRepos == 0 && fileBasedIssuesCount == 0 {
 		warningColor.Println("No changes found in the specified time range.")
 		return nil
 	}
@@ -176,10 +331,17 @@ func PrintReport(r *Report) error {
 	headerColor.Printf("📈 Summary:\n")
 	fmt.Println(strings.Repeat("─", 30))
 	fmt.Printf("  Repositories with changes: %s\n", successColor.Sprint(totalRepos))
-	fmt.Printf("  Total commits: %s\n", successColor.Sprint(totalCommits))
-	fmt.Printf("  Total pull requests: %s\n", successColor.Sprint(totalPRs))
-	fmt.Printf("  Total GitHub issues: %s\n", successColor.Sprint(totalGitHubIssues))
-	fmt.Printf("  Total file-based issues: %s\n", successColor.Sprint(len(r.Issues)))
+	
+	if !opts.PROnly && !opts.IssueOnly {
+		fmt.Printf("  Total commits: %s\n", successColor.Sprint(totalCommits))
+	}
+	if !opts.IssueOnly {
+		fmt.Printf("  Total pull requests: %s\n", successColor.Sprint(totalPRs))
+	}
+	if !opts.PROnly {
+		fmt.Printf("  Total GitHub issues: %s\n", successColor.Sprint(totalGitHubIssues))
+		fmt.Printf("  Total file-based issues: %s\n", successColor.Sprint(fileBasedIssuesCount))
+	}
 	
 	return nil
 }
