@@ -9,12 +9,21 @@ import (
 )
 
 type PullRequest struct {
-	Number    int       `json:"number"`
-	Title     string    `json:"title"`
-	Author    Author    `json:"author"`
-	URL       string    `json:"url"`
-	CreatedAt time.Time `json:"createdAt"`
-	State     string    `json:"state"`
+	Number         int       `json:"number"`
+	Title          string    `json:"title"`
+	Author         Author    `json:"author"`
+	URL            string    `json:"url"`
+	CreatedAt      time.Time `json:"createdAt"`
+	UpdatedAt      time.Time `json:"updatedAt"`
+	State          string    `json:"state"`
+	Additions      int       `json:"additions"`
+	Deletions      int       `json:"deletions"`
+	ChangedFiles   int       `json:"changedFiles"`
+	Files          []PRFile  `json:"files"`
+	Comments       []Comment `json:"comments"`
+	// Computed fields
+	IsNewInPeriod     bool `json:"-"`
+	IsUpdatedInPeriod bool `json:"-"`
 }
 
 type Author struct {
@@ -30,14 +39,32 @@ type Issue struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 	State     string    `json:"state"`
 	Labels    []Label   `json:"labels"`
+	Comments  []Comment `json:"comments"`
+	// Computed fields
+	IsNewInPeriod     bool `json:"-"`
+	IsUpdatedInPeriod bool `json:"-"`
 }
 
 type Label struct {
 	Name string `json:"name"`
 }
 
+type PRFile struct {
+	Path      string `json:"path"`
+	Additions int    `json:"additions"`
+	Deletions int    `json:"deletions"`
+	Status    string `json:"status"`
+}
+
+type Comment struct {
+	Author    Author    `json:"author"`
+	Body      string    `json:"body"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
 func GetRecentPullRequests(repoPath string, since time.Time) ([]PullRequest, error) {
-	cmd := exec.Command("gh", "pr", "list", "--json", "number,title,author,url,createdAt,state", "--limit", "50")
+	cmd := exec.Command("gh", "pr", "list", "--json", "number,title,author,url,createdAt,updatedAt,state,additions,deletions,changedFiles", "--limit", "50")
 	cmd.Dir = repoPath
 	
 	output, err := cmd.Output()
@@ -58,8 +85,18 @@ func GetRecentPullRequests(repoPath string, since time.Time) ([]PullRequest, err
 	
 	var recentPRs []PullRequest
 	for _, pr := range allPRs {
-		if pr.CreatedAt.After(since) {
-			recentPRs = append(recentPRs, pr)
+		pr.IsNewInPeriod = pr.CreatedAt.After(since)
+		pr.IsUpdatedInPeriod = pr.UpdatedAt.After(since)
+		
+		if pr.IsNewInPeriod || pr.IsUpdatedInPeriod {
+			// Fetch detailed information for recent PRs
+			enhanced, err := GetPullRequestDetails(repoPath, pr.Number, since)
+			if err != nil {
+				// If we can't get details, use what we have
+				recentPRs = append(recentPRs, pr)
+			} else {
+				recentPRs = append(recentPRs, enhanced)
+			}
 		}
 	}
 	
@@ -88,12 +125,82 @@ func GetRecentIssues(repoPath string, since time.Time) ([]Issue, error) {
 	
 	var recentIssues []Issue
 	for _, issue := range allIssues {
-		if issue.CreatedAt.After(since) || issue.UpdatedAt.After(since) {
-			recentIssues = append(recentIssues, issue)
+		issue.IsNewInPeriod = issue.CreatedAt.After(since)
+		issue.IsUpdatedInPeriod = issue.UpdatedAt.After(since)
+		
+		if issue.IsNewInPeriod || issue.IsUpdatedInPeriod {
+			// Fetch detailed information for recent issues
+			enhanced, err := GetIssueDetails(repoPath, issue.Number, since)
+			if err != nil {
+				// If we can't get details, use what we have
+				recentIssues = append(recentIssues, issue)
+			} else {
+				recentIssues = append(recentIssues, enhanced)
+			}
 		}
 	}
 	
 	return recentIssues, nil
+}
+
+func GetPullRequestDetails(repoPath string, prNumber int, since time.Time) (PullRequest, error) {
+	cmd := exec.Command("gh", "pr", "view", fmt.Sprintf("%d", prNumber), 
+		"--json", "number,title,author,url,createdAt,updatedAt,state,additions,deletions,changedFiles,files,comments")
+	cmd.Dir = repoPath
+	
+	output, err := cmd.Output()
+	if err != nil {
+		return PullRequest{}, fmt.Errorf("failed to get PR details: %w", err)
+	}
+	
+	var pr PullRequest
+	if err := json.Unmarshal(output, &pr); err != nil {
+		return PullRequest{}, fmt.Errorf("failed to parse PR details: %w", err)
+	}
+	
+	// Filter comments to only recent ones
+	var recentComments []Comment
+	for _, comment := range pr.Comments {
+		if comment.CreatedAt.After(since) || comment.UpdatedAt.After(since) {
+			recentComments = append(recentComments, comment)
+		}
+	}
+	pr.Comments = recentComments
+	
+	pr.IsNewInPeriod = pr.CreatedAt.After(since)
+	pr.IsUpdatedInPeriod = pr.UpdatedAt.After(since)
+	
+	return pr, nil
+}
+
+func GetIssueDetails(repoPath string, issueNumber int, since time.Time) (Issue, error) {
+	cmd := exec.Command("gh", "issue", "view", fmt.Sprintf("%d", issueNumber), 
+		"--json", "number,title,author,url,createdAt,updatedAt,state,labels,comments")
+	cmd.Dir = repoPath
+	
+	output, err := cmd.Output()
+	if err != nil {
+		return Issue{}, fmt.Errorf("failed to get issue details: %w", err)
+	}
+	
+	var issue Issue
+	if err := json.Unmarshal(output, &issue); err != nil {
+		return Issue{}, fmt.Errorf("failed to parse issue details: %w", err)
+	}
+	
+	// Filter comments to only recent ones
+	var recentComments []Comment
+	for _, comment := range issue.Comments {
+		if comment.CreatedAt.After(since) || comment.UpdatedAt.After(since) {
+			recentComments = append(recentComments, comment)
+		}
+	}
+	issue.Comments = recentComments
+	
+	issue.IsNewInPeriod = issue.CreatedAt.After(since)
+	issue.IsUpdatedInPeriod = issue.UpdatedAt.After(since)
+	
+	return issue, nil
 }
 
 func IsGitHubRepository(repoPath string) bool {
