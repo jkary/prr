@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **Build**: `go build`
 - **Install**: `go install` (builds and installs to $GOPATH/bin)
 - **Run**: `prr` (after installation) or `go run .`
-- **Testing**: No test suite currently exists
+- **Testing**: `go test ./...` (currently only `internal/state` has unit tests)
 
 ## Project Architecture
 
@@ -22,6 +22,7 @@ PRR (Pull Request Reporter) is a CLI tool that monitors repository changes acros
 - **internal/github/**: GitHub API integration for pull requests and issues via `gh` CLI
 - **internal/issues/**: File-based issue tracking (scans directories for modified files)
 - **internal/report/**: Report generation and colorized terminal output
+- **internal/state/**: Persistent last-seen tracking (`~/.prr-state.yaml`) used by `--following` to detect new activity across runs
 
 ### Data Flow
 
@@ -43,6 +44,8 @@ PRR (Pull Request Reporter) is a CLI tool that monitors repository changes acros
 - **Colorized output**: Rich terminal formatting with status indicators for new/updated items
 - **Two-phase GitHub queries**: Lists PRs/issues first, then fetches detailed view (files, comments) for each recent item via `gh pr view` / `gh issue view`
 - **Repo filtering**: `--repo` requires an exact match against a configured repository name
+- **My PRs**: `--mine` lists your open PRs (via `gh pr list --author @me`) in configured repos regardless of `--duration`, flagged by review status (awaiting review, changes requested, approved, draft)
+- **Following**: `--following` lists PRs you've commented on (via `gh pr list --search "commenter:@me"`) and flags ones with new replies since you last ran `prr`, using a small state file (`~/.prr-state.yaml`) rather than the duration window
 
 ### CLI Usage
 
@@ -52,6 +55,8 @@ Common usage patterns:
 - `prr --issues-only -d 48h` - Show only issues from last 48 hours
 - `prr --repo myrepo` - Filter to a specific configured repository only
 - `prr --dir additional/repo --issues-dir issues/` - Add extra repository and issues directory
+- `prr --mine` - Show your open pull requests needing attention, across configured repos
+- `prr --following` - Show pull requests you've commented on, flagging new replies since your last run
 
 ### Configuration
 

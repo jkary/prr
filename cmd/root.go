@@ -17,6 +17,7 @@ import (
 	"prr/internal/github"
 	"prr/internal/issues"
 	"prr/internal/report"
+	"prr/internal/state"
 )
 
 var (
@@ -27,6 +28,8 @@ var (
 	prOnly      bool
 	issueOnly   bool
 	repoFilter  string
+	mine        bool
+	following   bool
 )
 
 var rootCmd = &cobra.Command{
@@ -53,6 +56,8 @@ func init() {
 	rootCmd.PersistentFlags().BoolVar(&prOnly, "pr-only", false, "show only pull requests and highlight changes within the period")
 	rootCmd.PersistentFlags().BoolVar(&issueOnly, "issues-only", false, "show only issues and highlight changes within the period")
 	rootCmd.PersistentFlags().StringVar(&repoFilter, "repo", "", "filter to a specific configured repository")
+	rootCmd.PersistentFlags().BoolVar(&mine, "mine", false, "show your open pull requests needing attention, ignoring --duration")
+	rootCmd.PersistentFlags().BoolVar(&following, "following", false, "show pull requests you've commented on with new activity since you last checked")
 }
 
 func initConfig() {
@@ -127,6 +132,20 @@ func runReport() error {
 		Generated: time.Now(),
 	}
 
+	st, err := state.Load()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: Failed to load state file: %v\n", err)
+		st = &state.State{Items: map[string]state.Item{}}
+	}
+
+	var myLogin string
+	if following {
+		myLogin, err = github.CurrentUser()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: Failed to determine current gh user, --following will skip new-activity detection: %v\n", err)
+		}
+	}
+
 	for _, repoDir := range cfg.Repositories {
 		// Combine root directory with repository path
 		fullPath := filepath.Join(cfg.RootDirectory, repoDir)
@@ -166,6 +185,30 @@ func runReport() error {
 			fmt.Fprintf(os.Stderr, "Warning: Failed to get GitHub issues from %s: %v\n", absPath, err)
 		} else {
 			rpt.AddGitHubIssues(repoDir, ghIssues)
+		}
+
+		if mine && !issueOnly {
+			myPRs, err := github.GetMyPullRequests(absPath)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Warning: Failed to get your pull requests from %s: %v\n", absPath, err)
+			} else {
+				rpt.AddMyPullRequests(repoDir, myPRs)
+			}
+		}
+
+		if following && !issueOnly {
+			followedPRs, err := github.GetFollowedPullRequests(absPath)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Warning: Failed to get followed pull requests from %s: %v\n", absPath, err)
+			} else {
+				for i := range followedPRs {
+					key := state.Key(repoDir, followedPRs[i].Number)
+					if myLogin != "" {
+						followedPRs[i].HasNewActivity = state.HasNewActivity(followedPRs[i], st.Items[key], myLogin)
+					}
+				}
+				rpt.AddFollowedPullRequests(repoDir, followedPRs)
+			}
 		}
 	}
 
@@ -222,8 +265,24 @@ func runReport() error {
 		PROnly:    prOnly,
 		IssueOnly: issueOnly,
 	}
-	
-	return report.PrintReportWithOptions(rpt, printOpts)
+
+	if err := report.PrintReportWithOptions(rpt, printOpts); err != nil {
+		return err
+	}
+
+	if following && myLogin != "" {
+		for repoDir, data := range rpt.Repositories {
+			for _, pr := range data.FollowedPullRequests {
+				key := state.Key(repoDir, pr.Number)
+				st.Items[key] = state.NextItem(pr, myLogin, st.Items[key])
+			}
+		}
+		if err := state.Save(st); err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: Failed to save state file: %v\n", err)
+		}
+	}
+
+	return nil
 }
 
 // parseDuration extends Go's time.ParseDuration to support additional units:
@@ -238,7 +297,7 @@ func parseDuration(s string) (time.Duration, error) {
 	// Pattern to match number followed by unit
 	re := regexp.MustCompile(`^(\d+(?:\.\d+)?)\s*([dw])$`)
 	matches := re.FindStringSubmatch(strings.TrimSpace(s))
-	
+
 	if len(matches) != 3 {
 		// If it doesn't match our extended pattern, fall back to standard parser
 		// to get the proper error message
@@ -251,7 +310,7 @@ func parseDuration(s string) (time.Duration, error) {
 	}
 
 	unit := matches[2]
-	
+
 	var multiplier time.Duration
 	switch unit {
 	case "d":
