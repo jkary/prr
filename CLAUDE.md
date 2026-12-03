@@ -4,9 +4,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Build and Development Commands
 
-- **Build**: `go build` or `go install` 
-- **Run**: `prr` (after installation) or `go run .`
+- **Build**: `go build`
 - **Install**: `go install` (builds and installs to $GOPATH/bin)
+- **Run**: `prr` (after installation) or `go run .`
+- **Testing**: No test suite currently exists
 
 ## Project Architecture
 
@@ -34,12 +35,23 @@ PRR (Pull Request Reporter) is a CLI tool that monitors repository changes acros
 
 ### Key Features
 
-- **Extended duration parsing**: Supports `d` (days) and `w` (weeks) in addition to Go's standard time units
+- **Extended duration parsing**: Supports `d` (days) and `w` (weeks) in addition to Go's standard time units (implemented in `cmd/root.go:parseDuration`)
 - **Multi-repository support**: Monitors multiple repositories from a configurable root directory
-- **GitHub integration**: Uses `gh` CLI for authenticated GitHub API access
+- **GitHub integration**: Uses `gh` CLI for authenticated GitHub API access (requires `gh` to be installed and authenticated)
 - **Flexible filtering**: `--pr-only` and `--issues-only` flags for focused reports
-- **File-based issues**: Scans directories for recently modified files as "issues"
+- **File-based issues**: Scans directories for recently modified `.md`, `.txt`, and `.issue` files
 - **Colorized output**: Rich terminal formatting with status indicators for new/updated items
+- **Two-phase GitHub queries**: Lists PRs/issues first, then fetches detailed view (files, comments) for each recent item via `gh pr view` / `gh issue view`
+- **Repo filtering**: `--repo` requires an exact match against a configured repository name
+
+### CLI Usage
+
+Common usage patterns:
+- `prr -d 7d` - Show changes from last 7 days
+- `prr --pr-only -d 2w` - Show only PRs from last 2 weeks  
+- `prr --issues-only -d 48h` - Show only issues from last 48 hours
+- `prr --repo myrepo` - Filter to a specific configured repository only
+- `prr --dir additional/repo --issues-dir issues/` - Add extra repository and issues directory
 
 ### Configuration
 

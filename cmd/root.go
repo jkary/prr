@@ -24,6 +24,9 @@ var (
 	duration    string
 	directories []string
 	issuesDir   string
+	prOnly      bool
+	issueOnly   bool
+	repoFilter  string
 )
 
 var rootCmd = &cobra.Command{
@@ -47,6 +50,9 @@ func init() {
 	rootCmd.PersistentFlags().StringVarP(&duration, "duration", "d", "24h", "duration to look back for changes")
 	rootCmd.PersistentFlags().StringSliceVar(&directories, "dir", []string{}, "additional repository directories to check")
 	rootCmd.PersistentFlags().StringVar(&issuesDir, "issues-dir", "", "directory to scan for issues")
+	rootCmd.PersistentFlags().BoolVar(&prOnly, "pr-only", false, "show only pull requests and highlight changes within the period")
+	rootCmd.PersistentFlags().BoolVar(&issueOnly, "issues-only", false, "show only issues and highlight changes within the period")
+	rootCmd.PersistentFlags().StringVar(&repoFilter, "repo", "", "filter to a specific configured repository")
 }
 
 func initConfig() {
@@ -95,6 +101,22 @@ func runReport() error {
 
 	if issuesDir != "" {
 		cfg.IssuesDirectory = issuesDir
+	}
+
+	// Validate and filter repository if --repo flag is specified
+	if repoFilter != "" {
+		found := false
+		for _, repo := range cfg.Repositories {
+			if repo == repoFilter {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("repository '%s' not found in configuration. Available repositories: %v", repoFilter, cfg.Repositories)
+		}
+		// Filter to only the specified repository
+		cfg.Repositories = []string{repoFilter}
 	}
 
 	since := time.Now().Add(-dur)
@@ -195,7 +217,13 @@ func runReport() error {
 		}
 	}
 
-	return report.PrintReport(rpt)
+	// Create print options based on flags
+	printOpts := report.PrintOptions{
+		PROnly:    prOnly,
+		IssueOnly: issueOnly,
+	}
+	
+	return report.PrintReportWithOptions(rpt, printOpts)
 }
 
 // parseDuration extends Go's time.ParseDuration to support additional units:
